@@ -118,6 +118,7 @@ import { IpcEvents } from '../../../services/ipc-events/IpcEventType';
 
 const remote = getRemoteWindow();
 const { Menu, getCurrentWindow } = remote;
+const ANDROID_NAME_MAX_BYTES = 255;
 
 let allowFileDropFlag = false;
 let multipleSelectDirection = null;
@@ -1713,11 +1714,20 @@ class FileExplorer extends Component {
     let { queue } = fileTransferClipboard;
     const destinationFolder = currentBrowsePath[deviceType];
     let invalidFileNameFlag = false;
+    const longNames = [];
     const deviceTypeUpperCase = deviceType.toUpperCase();
 
     queue = queue.map((a) => {
       const _baseName = baseName(a);
       const fullPath = `${destinationFolder}/${_baseName}`;
+
+      if (deviceType === DEVICE_TYPE.mtp) {
+        const bytes = Buffer.byteLength(_baseName, 'utf8');
+
+        if (bytes > ANDROID_NAME_MAX_BYTES) {
+          longNames.push({ name: _baseName, bytes });
+        }
+      }
 
       if (fullPath.trim() === '' || /[\\:]/g.test(fullPath)) {
         invalidFileNameFlag = true;
@@ -1737,6 +1747,39 @@ class FileExplorer extends Component {
       });
 
       return null;
+    }
+
+    if (longNames.length) {
+      const examples = longNames.slice(0, 3).map(({ name, bytes }) => {
+        const chars = Array.from(name);
+        const preview = `${chars.slice(0, 24).join('')}…${chars
+          .slice(-16)
+          .join('')}`;
+
+        return `${preview} (${bytes} bytes)`;
+      });
+
+      if (longNames.length > examples.length) {
+        examples.push(`… and ${longNames.length - examples.length} more`);
+      }
+
+      const { response } = await remote.dialog.showMessageBox(
+        getCurrentWindow(),
+        {
+          type: 'warning',
+          message: 'Some names may be too long for this device',
+          detail: `Many Android devices limit each file or folder name to ${ANDROID_NAME_MAX_BYTES} UTF-8 bytes, including the extension. Shorten these names before uploading to avoid a failed transfer.\n\n${examples.join(
+            '\n'
+          )}`,
+          buttons: ['Cancel', 'Upload Anyway'],
+          defaultId: 0,
+          cancelId: 0,
+        }
+      );
+
+      if (response !== 1) {
+        return null;
+      }
     }
 
     if (
